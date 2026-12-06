@@ -30,6 +30,7 @@ import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 
 const OPEN = '/dsh-debate/opponent'
+const OPEN_V2 = '/dsh-debate/opponent/v2'
 const STOP = '/dsh-debate/opponent/stop'
 const STATUS = '/dsh-debate/opponent/status'
 const MODELS = '/dsh-debate/models'
@@ -380,7 +381,7 @@ test('the loopback self-check refuses to register on a non-loopback host', async
   // loopback, so an empty list below is caused by the host and not by a mount
   // that never succeeded.
   const loopback = await mount('127.0.0.1')
-  expect(loopback.sort()).toEqual([MODELS, OPEN, STOP, STATUS].sort())
+  expect(loopback.sort()).toEqual([MODELS, OPEN, OPEN_V2, STOP, STATUS].sort())
 
   const refused = await mount('0.0.0.0')
   expect(refused).toEqual([])

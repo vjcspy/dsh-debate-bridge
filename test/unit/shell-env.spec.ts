@@ -64,9 +64,9 @@ function registered(): ShellEnvRegistry {
 }
 
 describe('the DSH_PROPOSER_MODEL contributor', () => {
-  test('declares one DSH_-namespaced variable, with a description', () => {
+  test('declares two DSH_-namespaced variables, with a description', () => {
     const declared = registered().list()
-    expect(declared).toHaveLength(1)
+    expect(declared).toHaveLength(2)
     expect(declared[0]?.key).toBe(DSH_PROPOSER_MODEL_ENV)
     expect(declared[0]?.contributor).toBe(PROPOSER_MODEL_CONTRIBUTOR)
     // A blank description is rejected by the registry, so this also pins the

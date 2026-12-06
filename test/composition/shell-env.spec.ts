@@ -49,7 +49,7 @@ function execution(provider: string, model: string): Execution {
 test('the real registry accepts the declaration and collects the active route', async () => {
   composition = await boot()
   const declared = composition.ctx.shellEnv.list()
-  expect(declared).toHaveLength(1)
+  expect(declared).toHaveLength(2)
   expect(declared[0]?.key).toBe('DSH_PROPOSER_MODEL')
   expect(declared[0]?.contributor).toBe('dsh-debate-bridge.proposer-model')
   expect(declared[0]?.description.trim()).not.toBe('')
