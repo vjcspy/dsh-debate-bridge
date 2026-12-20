@@ -7,10 +7,12 @@
  * that separates a mounted route from a coincidental response.
  */
 
+import { request } from 'node:http'
 import { afterEach, expect, test } from 'vitest'
 import { boot, patchFileText, post, startBody, type Composition } from './harness.ts'
 
 const OPEN = '/dsh-debate/opponent'
+const OPEN_V2 = '/dsh-debate/opponent/v2'
 const STOP = '/dsh-debate/opponent/stop'
 const STATUS = '/dsh-debate/opponent/status'
 const MODELS = '/dsh-debate/models'
@@ -181,4 +183,45 @@ test('the browser half\'s fenced reads are NOT on the webServer surface', async 
     const response = await fetch(`http://127.0.0.1:${String(composition.port)}${path}`)
     expect(response.status, `${path} must not be served by webServer`).toBe(404)
   }
+}, 60_000)
+
+/**
+ * One raw exchange with explicit headers, because `fetch` will not send a
+ * caller-chosen `Host`.
+ * @returns the response status.
+ */
+async function rawStatus(port: number, method: string, path: string, headers: Record<string, string>): Promise<number> {
+  return await new Promise((resolve, reject) => {
+    const outgoing = request({ host: '127.0.0.1', port, method, path, headers: { 'content-type': 'application/json', ...headers } }, (res) => {
+      res.resume()
+      res.on('end', () => { resolve(res.statusCode ?? 0) })
+    })
+    outgoing.on('error', reject)
+    outgoing.end(method === 'POST' ? JSON.stringify(startBody('tunnel-1', { sessionId: 'dsh-debate-tunnel-1' })) : undefined)
+  })
+}
+
+test('all five bridge routes refuse a tunnel-shaped request', async () => {
+  composition = await boot()
+  const port = composition.port
+  const loopback = `127.0.0.1:${String(port)}`
+  // Control: the same raw client with a plain loopback Host is admitted.
+  expect(await rawStatus(port, 'POST', STATUS, { host: loopback })).toBe(200)
+
+  const shapes: Array<[string, Record<string, string>]> = [
+    ['the public Host', { host: 'dsh.bluestone.systems' }],
+    ['a loopback Host plus cf-connecting-ip', { host: loopback, 'cf-connecting-ip': '203.0.113.7' }],
+    ['a loopback Host plus x-forwarded-for', { host: loopback, 'x-forwarded-for': '203.0.113.7' }],
+    ['a loopback Host plus cf-ray', { host: loopback, 'cf-ray': '8f00c0ffee000000-SIN' }],
+  ]
+  const routes: Array<[string, string]> = [[OPEN, 'POST'], [OPEN_V2, 'POST'], [STOP, 'POST'], [STATUS, 'POST'], [MODELS, 'GET']]
+  for (const [path, method] of routes) {
+    for (const [shape, headers] of shapes) {
+      expect(await rawStatus(port, method, path, headers), `${method} ${path} with ${shape}`).toBe(403)
+    }
+  }
+  // Refused before any handler work: no Session was created and no catalog read.
+  const what = composition.calls.map(call => call.what)
+  expect(what).not.toContain('agents.create')
+  expect(what).not.toContain('modelController.catalog')
 }, 60_000)

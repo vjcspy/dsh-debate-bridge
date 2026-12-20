@@ -396,15 +396,15 @@ export async function boot(options: BootOptions = {}): Promise<Composition> {
   // that mounts none cannot be asked about routes, and must not refuse them.
   if (options.withLlm ?? true) provide(ctx, 'llm', llmMethods)
 
-  // A stub session controller: the models verb reads the catalog through the
-  // host's `sessionController.modelCatalog()`, which upstream computes from the
+  // A stub model controller: the models verb reads the catalog through the
+  // host's `modelController.catalog()`, which upstream computes from the
   // `llm` registry. This mirrors that projection over the stub registry above,
   // recomputed on EVERY call because specs re-script the providers after the
   // mount. Mounted with the registry, as the real controller injects `llm`.
   if (options.withLlm ?? true) {
-    provide(ctx, 'sessionController', {
-      async modelCatalog() {
-        record('sessionController.modelCatalog')
+    provide(ctx, 'modelController', {
+      async catalog() {
+        record('modelController.catalog')
         const entries = await Promise.all(llmMethods.listProviders().map(async (provider) => {
           try {
             const models = await llmMethods.listModels(provider.id)

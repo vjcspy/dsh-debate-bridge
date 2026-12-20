@@ -6,19 +6,21 @@
  * server cannot enumerate it, so the Settings editor asks over the loopback
  * route this module backs.
  *
- * The catalog comes from the host's own `sessionController.modelCatalog()`, the
- * SAME method the Web GUI's `/model` popup reaches through the
- * `session/modelCatalog` RPC, deliberately: the operator's pick-list and the
- * GUI's picker are then one projection and cannot disagree. It also already
- * isolates per-provider failures (`listModels` may be network-bound for a
- * third-party adapter), so a broken provider degrades to a reported failure
- * rather than taking the whole list down.
+ * The catalog comes from the host's own `modelController.catalog()`
+ * (`@deepseek-ai/dsh-api-settings-controller`, `dsh-v0.3.0-rc.4`), the SAME
+ * method the Web GUI's model picker reaches through the `models/catalog` RPC,
+ * deliberately: the operator's pick-list and the GUI's picker are then one
+ * projection and cannot disagree. It also already isolates per-provider failures
+ * (`listModels` may be network-bound for a third-party adapter), so a broken
+ * provider degrades to a reported failure rather than taking the whole list down.
+ * rc.4 moved the catalog there from `sessionController.modelCatalog()`, which no
+ * longer exists.
  *
  * It is read through the controller SERVICE, never through a package value
  * import: upstream `0c23ad233d` removed the `buildModelCatalog` re-export from
  * the package root, and a named import of a missing export fails module linking,
  * which took every route of this plugin down with it. Only a type import of
- * `SessionController` remains; it erases at build, yet still fails `check` if
+ * `ModelController` remains; it erases at build, yet still fails `check` if
  * the method's signature changes.
  *
  * It does NOT read `~/.dsh/plugins/subscriptions/models.json`: that file is a
@@ -29,7 +31,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { SessionController } from '@deepseek-ai/dsh-api-session-controller'
+import type { ModelController } from '@deepseek-ai/dsh-api-settings-controller'
 // Side-effect type import: declares the `llm` member this module reads.
 import type {} from '@deepseek-ai/dsh-llm'
 import { errorChain } from '@deepseek-ai/dsh-llm'
@@ -82,9 +84,9 @@ export async function listProviderModels(ctx: Context): Promise<ModelCatalogResp
         }],
       }
     }
-    const controller = readOptionalService<ModelCatalogSource>(ctx, 'sessionController')
+    const controller = readOptionalService<ModelCatalogSource>(ctx, 'modelController')
     if (controller === undefined) {
-      // The models verb is auxiliary, so a host without a session controller is
+      // The models verb is auxiliary, so a host without a model controller is
       // reported here rather than gating every route on it at activation.
       return {
         supportsReasoningEffort: true,
@@ -92,13 +94,13 @@ export async function listProviderModels(ctx: Context): Promise<ModelCatalogResp
         failures: [{
           id: '',
           name: 'dsh',
-          message: 'model catalog unavailable: this host mounts no sessionController service',
+          message: 'model catalog unavailable: this host mounts no modelController service',
         }],
       }
     }
     // Called ON the controller, so the catalog is computed in the controller's
     // own context (its injected `llm` and `agentDefaultModel`), not in this one.
-    const catalog = await controller.modelCatalog()
+    const catalog = await controller.catalog()
     return {
       supportsReasoningEffort: true,
       models: catalog.groups.flatMap((group) => group.models.map((model) => ({
@@ -127,8 +129,8 @@ export async function listProviderModels(ctx: Context): Promise<ModelCatalogResp
   }
 }
 
-/** The one `sessionController` method this module reads, resolved optionally. */
-type ModelCatalogSource = Pick<SessionController, 'modelCatalog'>
+/** The one `modelController` method this module reads, resolved optionally. */
+type ModelCatalogSource = Pick<ModelController, 'catalog'>
 
 /** The `llm` service as this module needs it, resolved optionally. */
 interface LlmService {

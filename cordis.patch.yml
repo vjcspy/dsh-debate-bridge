@@ -4,9 +4,11 @@
 # The plugin provides TWO surfaces.
 #
 # 1. A loopback-only HTTP bridge the debate server's `dsh` opponent provider
-#    calls. Five routes, all OUTSIDE `/api` so no cookie or Origin fence applies
-#    (the fence is applied per-channel in `HostConnectionService` and the mux
-#    upgrade, not globally):
+#    calls. Five routes, all OUTSIDE `/api`, each admitting only a LOCAL request
+#    (`auth: bridgeRouteAuth`, `src/host/route-auth.ts`): a loopback `Host`, no
+#    proxy/CDN/tunnel forwarding header, no cross-site `sec-fetch-site`, and an
+#    `Origin`, if any, equal to the Host. Anything else answers 403, so a tunnel
+#    that forwards the public internet to loopback cannot reach them:
 #
 #      POST /dsh-debate/opponent         { debateId, sessionId?, title, prompt,
 #                                          model?, agentPreset, permissionPreset,

@@ -4,27 +4,34 @@
  * half's three fenced reads and the observer that links a Proposer-created
  * debate to the Session that created it.
  *
- * Four `exact` routes, all OUTSIDE `/api` so no cookie or Origin fence
- * applies — the trust fence is applied per-channel in `HostConnectionService`
- * and the mux upgrade (`packages/client/connection/src/rpc-host.ts:97-100`,
- * `packages/api/gateway/src/index.ts:215`), not globally:
+ * Five `exact` routes, all OUTSIDE `/api`, so the `/api` channel's cookie and
+ * Host fence does not reach them. Since `dsh-v0.3.0-rc.4` a raw route defaults
+ * to `auth: 'required'` (`packages/host/webserver/src/index.ts:780-782`), an
+ * owner cookie the debate server, a credential-less local caller, cannot carry.
+ * Each route therefore carries `auth: bridgeRouteAuth` (`host/route-auth.ts`):
+ * anonymous for a LOCAL request (loopback `Host`, no forwarding header, no
+ * cross-site browser request), 403 for anything else, and every handler repeats
+ * the same check at entry:
  *
  *   `POST /dsh-debate/opponent`         → `{ sessionId }`
+ *   `POST /dsh-debate/opponent/v2`      → `{ sessionId, reasoningEffort }`
  *   `POST /dsh-debate/opponent/stop`    → `{ stopped }`
  *   `POST /dsh-debate/opponent/status`  → `{ live, idle, lastActivityAt }`
- *   `GET  /dsh-debate/models`           → `{ models, failures }`
+ *   `GET  /dsh-debate/models`           → `{ supportsReasoningEffort, models, failures }`
  *
- * **The loopback self-check is load-bearing.** `ctx.webServer` accepts
- * `host: '0.0.0.0'` as a first-class config value
- * (`packages/host/webserver/src/index.ts:61,294`); the refusal lives one layer
- * up, in the `web-app` CLI's argument parsing
- * (`packages/bundle/web-app/src/startup.ts:74-75`), whose own error text names
- * the risk ("it would expose remote code execution to the network"). These
+ * **The loopback self-check is load-bearing.** `ctx.webServer` accepts any
+ * concrete bind address as config (`packages/host/webserver/src/index.ts:434`);
+ * the `web-app` CLI refuses only a wildcard one
+ * (`packages/bundle/web-app/src/startup.ts:95-97`), and its own error text names
+ * the risk ("would expose remote code execution to the network"). These
  * routes accept an arbitrary `prompt`, an arbitrary `workspacePath` and a
  * `danger-full-access` preset, i.e. exactly that risk, so this plugin refuses
  * to register unless the RESOLVED host is loopback. That converts an inherited
  * assumption into a local invariant, and it gates the whole plugin — the
- * browser half's reads are useless without the GUI that draws them.
+ * browser half's reads are useless without the GUI that draws them. A loopback
+ * bind is necessary but not sufficient: a local tunnel delivers internet
+ * traffic from a loopback source, which is what the per-request rule above is
+ * for.
  *
  * The browser half's reads are registered instead on the admission-fenced `/api`
  * channel, which is a different fence for a different caller: see
@@ -58,6 +65,7 @@ import { createAttachRegistry } from './host/attach-registry.ts'
 import { createCreateObserver } from './host/create-observer.ts'
 import { registerFencedRoutes } from './host/fenced-routes.ts'
 import { createDebateConfirmer, normalizeBaseUrl } from './host/forward.ts'
+import { bridgeRouteAuth, isLocalBridgeRequest } from './host/route-auth.ts'
 import { createRouteHost, listProviderModels } from './models.ts'
 import {
   parseJsonObject,
@@ -97,7 +105,7 @@ export const name = 'dsh-debate-bridge'
  * It was first forced by the Cordis access guard, when the models verb handed
  * THIS plugin's `ctx` to `buildModelCatalog` (measured on a real `web`-profile
  * boot as `cannot get property "llm" without inject`). The verb now reads the
- * catalog through `sessionController.modelCatalog()`, which computes it in the
+ * catalog through `modelController.catalog()`, which computes it in the
  * controller's own context; whether the guard alone would still demand `llm`
  * here is unmeasured, and dropping it would change when the bridge activates.
  *
@@ -151,6 +159,21 @@ function sendMethodNotAllowed(res: ServerResponse, allow: string): void {
   res.statusCode = 405
   res.setHeader('allow', allow)
   res.end()
+}
+
+/**
+ * Answer 403 unless the request is a local, direct call (`host/route-auth.ts`).
+ *
+ * The same predicate as the routes' `auth` rule, applied again at handler entry
+ * so the rule holds even on a host that ignores `auth`.
+ * @param req - the incoming request.
+ * @param res - the response being written.
+ * @returns `true` when a refusal was sent and the handler must stop.
+ */
+function refuseNonLocal(req: IncomingMessage, res: ServerResponse): boolean {
+  if (isLocalBridgeRequest(req.headers)) return false
+  sendJson(res, 403, { error: 'dsh-debate-bridge answers local requests only' })
+  return true
 }
 
 /**
@@ -314,7 +337,9 @@ export function apply(ctx: Context, config: Config): void {
       return {
         id: header.id,
         ...header.parentSession === undefined ? {} : { parentSession: header.parentSession },
-        ...header.origin === undefined ? {} : { origin: header.origin },
+        // rc.4 widened `SessionOrigin` to `'subagent' | 'side' | 'rewind'`; the
+        // walk climbs only subagent hops, so only that value is forwarded.
+        ...header.origin === 'subagent' ? { origin: header.origin } : {},
       }
     },
     confirm: createDebateConfirmer({
@@ -339,7 +364,9 @@ export function apply(ctx: Context, config: Config): void {
     ctx.effect(() => ctx.webServer.register({
       kind: 'exact',
       path,
+      auth: bridgeRouteAuth,
       handler: async (req, res) => {
+        if (refuseNonLocal(req, res)) return
         if (req.method !== 'POST') {
           sendMethodNotAllowed(res, 'POST')
           return
@@ -403,7 +430,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: STOP_ROUTE,
+    auth: bridgeRouteAuth,
     handler: async (req, res) => {
+      if (refuseNonLocal(req, res)) return
       if (req.method !== 'POST') {
         sendMethodNotAllowed(res, 'POST')
         return
@@ -421,7 +450,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: STATUS_ROUTE,
+    auth: bridgeRouteAuth,
     handler: async (req, res) => {
+      if (refuseNonLocal(req, res)) return
       if (req.method !== 'POST') {
         sendMethodNotAllowed(res, 'POST')
         return
@@ -440,7 +471,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: MODELS_ROUTE,
+    auth: bridgeRouteAuth,
     handler: async (req, res) => {
+      if (refuseNonLocal(req, res)) return
       if (req.method !== 'GET') {
         sendMethodNotAllowed(res, 'GET')
         return
